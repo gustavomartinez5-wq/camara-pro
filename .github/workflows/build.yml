@@ -1,0 +1,53 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Compilar
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Publicar APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Cámara Pro 0.1.${{ github.run_number }}
+          body: Descarga el archivo .apk de abajo e instálalo en tu celular.
+          files: app/build/outputs/apk/release/app-release.apk
+
+      - name: Guardar resultado
+        if: always()
+        run: |
+          echo "estado=${{ job.status }} run=${{ github.run_number }} commit=${{ github.sha }}" > /tmp/ci-resultado.txt
+          tail -c 150000 build.log >> /tmp/ci-resultado.txt 2>/dev/null || true
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -q --orphan ci-logs
+          git rm -rf -q --cached .
+          cp /tmp/ci-resultado.txt ci-resultado.txt
+          git add -f ci-resultado.txt
+          git commit -q -m "Resultado ${{ github.run_number }}"
+          git push -q -f origin ci-logs
