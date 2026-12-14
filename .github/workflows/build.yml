@@ -14,23 +14,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - id: java
+        uses: actions/setup-java@v4
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.3'
-
       - name: Compilar
+        id: compilar
         run: |
           set -o pipefail
-          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          {
+            echo "== java"; java -version 2>&1
+            echo "== ANDROID_HOME=$ANDROID_HOME"
+            ls "$ANDROID_HOME/platforms" 2>&1 | tail -5
+            if [ ! -x /tmp/gradle/bin/gradle ]; then
+              echo "== descargando gradle"
+              curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+              unzip -q /tmp/gradle.zip -d /tmp && mv /tmp/gradle-8.14.3 /tmp/gradle
+            fi
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            /tmp/gradle/bin/gradle assembleRelease --no-daemon --stacktrace
+          } 2>&1 | tee build.log
 
       - name: Publicar APK
+        id: publicar
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}
@@ -41,8 +50,11 @@ jobs:
       - name: Guardar resultado
         if: always()
         run: |
-          echo "estado=${{ job.status }} run=${{ github.run_number }} commit=${{ github.sha }}" > /tmp/ci-resultado.txt
-          tail -c 150000 build.log >> /tmp/ci-resultado.txt 2>/dev/null || true
+          {
+            echo "estado=${{ job.status }} run=${{ github.run_number }} commit=${{ github.sha }}"
+            echo "java=${{ steps.java.outcome }} compilar=${{ steps.compilar.outcome }} publicar=${{ steps.publicar.outcome }}"
+          } > /tmp/ci-resultado.txt
+          tail -c 150000 build.log >> /tmp/ci-resultado.txt 2>/dev/null || echo "(sin build.log)" >> /tmp/ci-resultado.txt
           git config user.name "ci"
           git config user.email "ci@users.noreply.github.com"
           git checkout -q --orphan ci-logs
